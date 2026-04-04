@@ -137,13 +137,30 @@ class ProcessSearcherGUI:
         
         # Switches de Configuração baseados em dicionário para melhor interface
         modulos = {
-            "Judiciário": ["Processos Gerais", "Tribunais Estaduais", "Tribunais Federais e Superiores", "Jusbrasil e Diários"],
-            "Compliance": ["Investigação Licitatória (Transparência/TCU)"],
-            "Reputação": ["ReclameAqui e Procon", "Redes Sociais e Notícias"]
+            "Geral (Ambos)": [
+                "Processos Judiciais (TJs/TRFs/STF)", 
+                "Jusbrasil e Diários Oficiais",
+                "Dívida Ativa e Regularidade Fiscal",
+                "Doações Eleitorais e Vínculos Políticos",
+                "Lista Suja de Trabalho Escravo"
+            ],
+            "Empresarial (Exclusivo CNPJ)": [
+                "Investigação Licitatória (TCU/Transparência)", 
+                "Multas e Embargos Ambientais (IBAMA)",
+                "ReclameAqui e Procon", 
+                "Leilões e Falências"
+            ],
+            "Pessoa Física (Exclusivo CPF)": [
+                "Mídia Policial Estadual e Antecedentes", 
+                "Redes Sociais Profissionais", 
+                "Concursos Públicos e Editais"
+            ]
         }
         
         scroll_modulos = ctk.CTkScrollableFrame(left_panel, fg_color="transparent")
         scroll_modulos.pack(fill="both", expand=True, padx=10, pady=5)
+        
+        self.switches_by_cat = {"Geral (Ambos)": [], "Empresarial (Exclusivo CNPJ)": [], "Pessoa Física (Exclusivo CPF)": []}
         
         for cat_name, items in modulos.items():
             # Cabeçalho da categoria
@@ -153,6 +170,7 @@ class ProcessSearcherGUI:
                 switch = ctk.CTkSwitch(scroll_modulos, text=f_name, variable=var, onvalue=f_name, offvalue="")
                 switch.pack(anchor="w", padx=20, pady=6)
                 self.filtros_vars[f_name] = var
+                self.switches_by_cat[cat_name].append(switch)
 
         # Botão Investigar
         self.search_button = ctk.CTkButton(
@@ -259,11 +277,29 @@ class ProcessSearcherGUI:
         documento = self.doc_entry.get().strip()
         if not documento:
             self.validation_label.configure(text="Digite 11 (CPF) ou 14 dígitos (CNPJ)", text_color="gray")
+            for cat, widgets in self.switches_by_cat.items():
+                for sw in widgets:
+                    sw.configure(state="normal")
             return
             
         tipo_doc, doc_formatado, _ = validar_cpf_cnpj(documento)
-        if tipo_doc:
+        
+        if tipo_doc == "CPF":
             self.validation_label.configure(text=f"✅ {tipo_doc} Validado: {doc_formatado}", text_color="#2ecc71")
+            for sw in self.switches_by_cat["Empresarial (Exclusivo CNPJ)"]:
+                sw.configure(state="disabled")
+                self.filtros_vars[sw.cget("text")].set("")
+            for sw in self.switches_by_cat["Pessoa Física (Exclusivo CPF)"]:
+                sw.configure(state="normal")
+                self.filtros_vars[sw.cget("text")].set(sw.cget("text"))
+        elif tipo_doc == "CNPJ":
+            self.validation_label.configure(text=f"✅ {tipo_doc} Validado: {doc_formatado}", text_color="#2ecc71")
+            for sw in self.switches_by_cat["Pessoa Física (Exclusivo CPF)"]:
+                sw.configure(state="disabled")
+                self.filtros_vars[sw.cget("text")].set("")
+            for sw in self.switches_by_cat["Empresarial (Exclusivo CNPJ)"]:
+                sw.configure(state="normal")
+                self.filtros_vars[sw.cget("text")].set(sw.cget("text"))
         else:
             self.validation_label.configure(text="❌ Formato imperfeito. Continue digitando.", text_color="#e74c3c")
             

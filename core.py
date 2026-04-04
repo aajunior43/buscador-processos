@@ -83,14 +83,46 @@ def buscar_processos_judiciais(documento, filtros=None, pasta_base=None, progres
         log("❌ ERRO CRÍTICO: Chave da API ausente!", 5, 'error')
         return None
 
+    # ====== [NOVO] LAPIDAÇÃO: INTELIGÊNCIA CADASTRAL (RECEITA WS) ======
+    dados_empresa = None
+    if tipo_doc == "CNPJ":
+        log("🏢 (ReceitaWS) Puxando estrutura corporativa pública do CNPJ...", 8, 'info')
+        try:
+            r_ws = requests.get(f"https://receitaws.com.br/v1/cnpj/{doc_numeros}", timeout=10)
+            if r_ws.status_code == 200:
+                json_ws = r_ws.json()
+                if json_ws.get("status") != "ERROR":
+                    dados_empresa = {
+                        "nome": json_ws.get("nome", "Não informado"),
+                        "fantasia": json_ws.get("fantasia", "Não informado"),
+                        "abertura": json_ws.get("abertura", "Não informada"),
+                        "situacao": json_ws.get("situacao", "Não informada"),
+                        "capital_social": json_ws.get("capital_social", "0.00"),
+                        "socios": [s["nome"] for s in json_ws.get("qsa", [])]
+                    }
+                    log(f"✅ Empresa identificada: {dados_empresa['nome']} ({len(dados_empresa['socios'])} sócios)", 10, 'success')
+        except Exception as e:
+            log(f"⚠️ Aviso: Falha ao puxar ficha cadastral da Receita: {str(e)}", 10, 'warning')
+    # ===================================================================
+
     todas_buscas_suportadas = {
-        "Processos Gerais": f'"{doc_formatado}" OR "{doc_numeros}" processo OR ação filetype:pdf OR site:jus.br',
-        "Tribunais Estaduais": f'"{doc_formatado}" OR "{doc_numeros}" site:tjsp.jus.br OR site:tjrj.jus.br OR site:tjmg.jus.br OR site:tjrs.jus.br OR site:tjpr.jus.br OR site:tjsc.jus.br',
-        "Tribunais Federais e Superiores": f'"{doc_formatado}" OR "{doc_numeros}" site:jfsp.jus.br OR site:stj.jus.br OR site:stf.jus.br',
-        "Investigação Licitatória (Transparência/TCU)": f'"{doc_formatado}" OR "{doc_numeros}" inidôneo OR penalidade OR fraude site:portaldatransparencia.gov.br OR site:tcu.gov.br OR site:cgu.gov.br',
-        "Jusbrasil e Diários": f'"{doc_formatado}" OR "{doc_numeros}" site:jusbrasil.com.br',
+        # Ambas Entidades
+        "Processos Judiciais (TJs/TRFs/STF)": f'"{doc_formatado}" OR "{doc_numeros}" processo OR jurisprudência site:jus.br',
+        "Jusbrasil e Diários Oficiais": f'"{doc_formatado}" OR "{doc_numeros}" site:jusbrasil.com.br',
+        "Dívida Ativa e Regularidade Fiscal": f'"{doc_formatado}" OR "{doc_numeros}" devedores OR dívida ativa OR PGFN site:gov.br',
+        "Doações Eleitorais e Vínculos Políticos": f'"{doc_formatado}" OR "{doc_numeros}" prestação de contas OR doação eleitoral site:tse.jus.br',
+        "Lista Suja de Trabalho Escravo": f'"{doc_formatado}" OR "{doc_numeros}" trabalho escravo OR lista suja site:mte.gov.br OR site:gov.br',
+        
+        # Exclusivos CNPJ (Empresarial)
+        "Investigação Licitatória (TCU/Transparência)": f'"{doc_formatado}" OR "{doc_numeros}" inidôneo OR penalidade OR fraude site:gov.br',
+        "Multas e Embargos Ambientais (IBAMA)": f'"{doc_formatado}" OR "{doc_numeros}" infração ambiental OR embargo site:ibama.gov.br',
         "ReclameAqui e Procon": f'"{doc_formatado}" OR "{doc_numeros}" site:reclameaqui.com.br OR site:procon.sp.gov.br',
-        "Redes Sociais e Notícias": f'"{doc_formatado}" OR "{doc_numeros}" site:twitter.com OR site:linkedin.com OR site:facebook.com OR site:globo.com'
+        "Leilões e Falências": f'"{doc_formatado}" OR "{doc_numeros}" massa falida OR leilão OR recuperação judicial',
+        
+        # Exclusivos CPF (Pessoa Física)
+        "Mídia Policial Estadual e Antecedentes": f'"{doc_formatado}" OR "{doc_numeros}" mandado judicial OR suspeito OR procurado OR polícia',
+        "Redes Sociais Profissionais": f'"{doc_formatado}" OR "{doc_numeros}" site:linkedin.com OR site:twitter.com',
+        "Concursos Públicos e Editais": f'"{doc_formatado}" OR "{doc_numeros}" aprovado OR convocado site:gov.br OR site:edu.br'
     }
     
     if filtros is None or len(filtros) == 0:
@@ -159,8 +191,23 @@ def buscar_processos_judiciais(documento, filtros=None, pasta_base=None, progres
     total_resultados = sum(len(r) for r in todos_resultados.values())
 
     arquivo_html = os.path.join(pasta_doc, f"laudo_{timestamp_arq}.html")
-    html_content = [f"<html><head><meta charset='utf-8'><title>Dossiê - {doc_formatado}</title><style>body{{font-family:Segoe UI, sans-serif;padding:20px;background:#f5f6fa;color:#2f3640;}} .cat{{color:#273c75; border-bottom:3px solid #00a8ff; padding-bottom:5px; margin-top:30px;}} .card{{background:#ffffff; padding:15px; margin:10px 0; border-radius:5px; border-left:5px solid #00a8ff; box-shadow: 0 2px 5px rgba(0,0,0,0.05);}} a{{color:#0097e6;text-decoration:none;font-weight:bold;}} a:hover{{text-decoration:underline;}} .desc{{color:#718093; margin-top:5px;}}</style></head><body>"]
-    html_content.append(f"<h1>⚖️ Dossiê Completo: {doc_formatado}</h1><p>Relatório gerado em <b>{timestamp_data}</b></p>")
+    html_content = [f"<html><head><meta charset='utf-8'><title>Dossiê - {doc_formatado}</title><style>body{{font-family:Segoe UI, sans-serif;padding:20px;background:#f5f6fa;color:#2f3640;}} .cat{{color:#273c75; border-bottom:3px solid #00a8ff; padding-bottom:5px; margin-top:30px;}} .card{{background:#ffffff; padding:15px; margin:10px 0; border-radius:5px; border-left:5px solid #00a8ff; box-shadow: 0 2px 5px rgba(0,0,0,0.05);}} a{{color:#0097e6;text-decoration:none;font-weight:bold;}} a:hover{{text-decoration:underline;}} .desc{{color:#718093; margin-top:5px;}} .receita-card{{background:#ffffff; border:1px solid #ced6e0; border-radius:8px; padding:20px; margin-top:20px; box-shadow: 0 4px 6px rgba(0,0,0,0.04);}} .receita-card h2{{margin-top:0; color:#2f3542; border-bottom:2px solid #2ed573; padding-bottom:10px; display:inline-block;}}</style></head><body>"]
+    
+    html_content.append(f"<h1>⚖️ Dossiê de Inteligência: {doc_formatado}</h1><p>Relatório gerado em <b>{timestamp_data}</b></p>")
+    
+    if dados_empresa:
+        lista_socios = ", ".join(dados_empresa['socios']) if dados_empresa['socios'] else "Nenhum sócio registrado."
+        html_content.append(f"""
+        <div class="receita-card">
+            <h2>🏢 Ficha Oficial (Receita Federal)</h2>
+            <p><b>Razão Social:</b> {dados_empresa['nome']}</p>
+            <p><b>Nome Fantasia:</b> {dados_empresa['fantasia']}</p>
+            <p><b>Abertura:</b> {dados_empresa['abertura']} &nbsp;|&nbsp; <b>Situação:</b> <span style="background:#2ed573; color:white; padding:2px 8px; border-radius:4px;">{dados_empresa['situacao']}</span></p>
+            <p><b>Capital Social:</b> R$ {dados_empresa['capital_social']}</p>
+            <p><b>Quadro de Sócios e Administradores (QSA):</b><br>{lista_socios}</p>
+        </div>
+        """)
+        
     for tipo, res_list in todos_resultados.items():
         html_content.append(f"<h2 class='cat'>{tipo} <span style='color:#7f8fa6;font-size:16px;'>({len(res_list)} resultados)</span></h2>")
         if res_list:
