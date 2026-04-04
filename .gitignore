@@ -12,3 +12,6 @@ enviados/
 *.csv
 .DS_Store
 Thumbs.db
+
+/resultados/
+historico.db

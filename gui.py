@@ -1,388 +1,359 @@
 """
 GUI Interface for Judicial Process Searcher
-Modern tkinter interface with progress tracking
+NextGen CustomTkinter interface with Sidebar layout, API Support & SQL History
 """
 
-import tkinter as tk
-from tkinter import ttk, scrolledtext, messagebox, filedialog
+import customtkinter as ctk
 import threading
 import os
 import webbrowser
-from core import validar_cpf_cnpj, buscar_processos_judiciais
+from core import validar_cpf_cnpj, buscar_processos_judiciais, get_db
 
+# Default theme settings
+ctk.set_appearance_mode("dark")
+ctk.set_default_color_theme("blue")
 
 class ProcessSearcherGUI:
     def __init__(self, root):
         self.root = root
-        self.root.title("⚖️ Buscador de Processos Judiciais")
-        self.root.geometry("900x700")
-        self.root.minsize(800, 600)
-        
-        # Cores modernas
-        self.colors = {
-            'primary': '#2c3e50',
-            'secondary': '#3498db',
-            'success': '#27ae60',
-            'warning': '#f39c12',
-            'error': '#e74c3c',
-            'bg': '#ecf0f1',
-            'white': '#ffffff',
-            'text': '#2c3e50',
-            'text_light': '#7f8c8d'
-        }
-        
-        self.root.configure(bg=self.colors['bg'])
+        self.root.title("⚖️ Buscador Jurídico - NextGen")
+        self.root.geometry("1000x700")
+        self.root.minsize(900, 650)
         
         # Variáveis
         self.searching = False
         self.resultado_info = None
-        self.captcha_event = threading.Event()
+        self.filtros_vars = {}
         
         self.setup_ui()
+        self.load_history()
     
     def setup_ui(self):
-        """Configura a interface do usuário"""
+        # Configure layout principal (1 linha, 2 colunas)
+        self.root.grid_rowconfigure(0, weight=1)
+        self.root.grid_columnconfigure(1, weight=1)
         
-        # Header
-        header_frame = tk.Frame(self.root, bg=self.colors['primary'], pady=20)
-        header_frame.pack(fill=tk.X)
-        
-        title_label = tk.Label(
-            header_frame,
-            text="⚖️ Buscador de Processos Judiciais",
-            font=("Segoe UI", 20, "bold"),
-            bg=self.colors['primary'],
-            fg=self.colors['white']
+        # ==================== SIDEBAR (Menu Lateral) ====================
+        self.sidebar_frame = ctk.CTkFrame(self.root, width=220, corner_radius=0)
+        self.sidebar_frame.grid(row=0, column=0, sticky="nsew")
+        self.sidebar_frame.grid_rowconfigure(4, weight=1) # Espaçador
+
+        self.logo_label = ctk.CTkLabel(
+            self.sidebar_frame, 
+            text="⚖️ Buscador\nMestre", 
+            font=ctk.CTkFont(size=22, weight="bold")
         )
-        title_label.pack()
+        self.logo_label.grid(row=0, column=0, padx=20, pady=(30, 5))
         
-        subtitle_label = tk.Label(
-            header_frame,
-            text="Busca processos em tribunais brasileiros por CPF ou CNPJ",
-            font=("Segoe UI", 10),
-            bg=self.colors['primary'],
-            fg=self.colors['white']
+        self.subtitle_label = ctk.CTkLabel(
+            self.sidebar_frame, 
+            text="Inteligência de Dados", 
+            font=ctk.CTkFont(size=12), text_color="gray"
         )
-        subtitle_label.pack()
-        
-        # Main container
-        main_container = tk.Frame(self.root, bg=self.colors['bg'], padx=20, pady=20)
-        main_container.pack(fill=tk.BOTH, expand=True)
-        
-        # Input Section
-        input_frame = tk.LabelFrame(
-            main_container,
-            text="📋 Dados da Busca",
-            font=("Segoe UI", 11, "bold"),
-            bg=self.colors['white'],
-            fg=self.colors['text'],
-            padx=15,
-            pady=15
+        self.subtitle_label.grid(row=1, column=0, padx=20, pady=(0, 30))
+
+        # Botões de Navegação
+        self.btn_nav_varredura = ctk.CTkButton(
+            self.sidebar_frame, text="🔍 Nova Varredura", 
+            fg_color="transparent", text_color=("gray10", "gray90"), hover_color=("gray70", "gray30"),
+            anchor="w", command=self.show_aba_busca
         )
-        input_frame.pack(fill=tk.X, pady=(0, 15))
-        
-        # CPF/CNPJ Label
-        doc_label = tk.Label(
-            input_frame,
-            text="CPF ou CNPJ:",
-            font=("Segoe UI", 10),
-            bg=self.colors['white'],
-            fg=self.colors['text']
+        self.btn_nav_varredura.grid(row=2, column=0, padx=20, pady=5, sticky="ew")
+
+        self.btn_nav_historico = ctk.CTkButton(
+            self.sidebar_frame, text="📂 Histórico de Laudos", 
+            fg_color="transparent", text_color=("gray10", "gray90"), hover_color=("gray70", "gray30"),
+            anchor="w", command=self.show_aba_historico
         )
-        doc_label.grid(row=0, column=0, sticky=tk.W, pady=(0, 5))
+        self.btn_nav_historico.grid(row=3, column=0, padx=20, pady=5, sticky="ew")
         
-        # CPF/CNPJ Entry
-        self.doc_entry = tk.Entry(
-            input_frame,
-            font=("Segoe UI", 11),
-            width=30
+        # Controles de Tema (Fundo da Sidebar)
+        self.lbl_tema = ctk.CTkLabel(self.sidebar_frame, text="Aparência:", anchor="w")
+        self.lbl_tema.grid(row=5, column=0, padx=20, pady=(10, 0), sticky="w")
+        self.opt_tema = ctk.CTkOptionMenu(
+            self.sidebar_frame, values=["Dark", "Light"],
+            command=self.change_appearance_mode_event
         )
-        self.doc_entry.grid(row=1, column=0, sticky=tk.EW, pady=(0, 5))
+        self.opt_tema.grid(row=6, column=0, padx=20, pady=(10, 20), sticky="ew")
+
+        # ==================== MAIN AREA (Conteúdo Principal) ====================
+        self.main_frame = ctk.CTkFrame(self.root, fg_color="transparent")
+        self.main_frame.grid(row=0, column=1, sticky="nsew", padx=20, pady=20)
+        self.main_frame.grid_rowconfigure(0, weight=1)
+        self.main_frame.grid_columnconfigure(0, weight=1)
+
+        # Criando os frames flutuantes que ficarão alternando
+        self.frame_busca = ctk.CTkFrame(self.main_frame, fg_color="transparent")
+        self.frame_historico = ctk.CTkFrame(self.main_frame, fg_color="transparent")
+        
+        self._setup_frame_busca()
+        self._setup_frame_historico()
+        
+        # Mostrar Busca por padrão
+        self.show_aba_busca()
+
+    def change_appearance_mode_event(self, new_appearance_mode: str):
+        ctk.set_appearance_mode(new_appearance_mode)
+
+    def show_aba_busca(self):
+        # Destacar o botão de menu ativo
+        self.btn_nav_varredura.configure(fg_color=("gray75", "gray25"))
+        self.btn_nav_historico.configure(fg_color="transparent")
+        
+        self.frame_historico.grid_forget()
+        self.frame_busca.grid(row=0, column=0, sticky="nsew")
+
+    def show_aba_historico(self):
+        # Destacar o botão de menu ativo
+        self.btn_nav_varredura.configure(fg_color="transparent")
+        self.btn_nav_historico.configure(fg_color=("gray75", "gray25"))
+        
+        self.frame_busca.grid_forget()
+        self.frame_historico.grid(row=0, column=0, sticky="nsew")
+        self.load_history() # recarrega o histórico sempre que abrir a aba
+
+    def _setup_frame_busca(self):
+        self.frame_busca.grid_columnconfigure(0, weight=2) # Painel Input
+        self.frame_busca.grid_columnconfigure(1, weight=3) # Painel Log
+        self.frame_busca.grid_rowconfigure(0, weight=1)
+
+        # ----- COLUNA 1: PAINEL DE CONTROLE -----
+        left_panel = ctk.CTkFrame(self.frame_busca, corner_radius=12)
+        left_panel.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
+        
+        # Título interno
+        ctk.CTkLabel(left_panel, text="🎯 Alvo da Investigação", font=ctk.CTkFont(size=18, weight="bold")).pack(anchor="w", padx=20, pady=(20, 5))
+        
+        # Caixa de Texto CPF/CNPJ
+        self.doc_entry = ctk.CTkEntry(left_panel, placeholder_text="000.000.000-00", height=45, font=ctk.CTkFont(size=14))
+        self.doc_entry.pack(fill="x", padx=20, pady=(10, 5))
         self.doc_entry.bind('<KeyRelease>', self.validate_document_realtime)
         
-        # Validation label
-        self.validation_label = tk.Label(
-            input_frame,
-            text="Digite 11 dígitos (CPF) ou 14 dígitos (CNPJ)",
-            font=("Segoe UI", 9),
-            bg=self.colors['white'],
-            fg=self.colors['text_light']
-        )
-        self.validation_label.grid(row=2, column=0, sticky=tk.W, pady=(0, 10))
+        self.validation_label = ctk.CTkLabel(left_panel, text="Digite 11 (CPF) ou 14 dígitos (CNPJ)", font=ctk.CTkFont(size=11), text_color="gray")
+        self.validation_label.pack(anchor="w", padx=20, pady=(0, 20))
         
-        # Search button
-        self.search_button = tk.Button(
-            input_frame,
-            text="🔍 Buscar Processos",
-            font=("Segoe UI", 11, "bold"),
-            bg=self.colors['secondary'],
-            fg=self.colors['white'],
-            activebackground=self.colors['primary'],
-            activeforeground=self.colors['white'],
-            cursor="hand2",
-            padx=20,
-            pady=10,
+        # Título de Sessão
+        ctk.CTkLabel(left_panel, text="🔎 Módulos de Varredura", font=ctk.CTkFont(size=16, weight="bold")).pack(anchor="w", padx=20, pady=(10, 10))
+        
+        # Switches de Configuração baseados em dicionário para melhor interface
+        modulos = {
+            "Judiciário": ["Processos Gerais", "Tribunais Estaduais", "Tribunais Federais e Superiores", "Jusbrasil e Diários"],
+            "Compliance": ["Investigação Licitatória (Transparência/TCU)"],
+            "Reputação": ["ReclameAqui e Procon", "Redes Sociais e Notícias"]
+        }
+        
+        scroll_modulos = ctk.CTkScrollableFrame(left_panel, fg_color="transparent")
+        scroll_modulos.pack(fill="both", expand=True, padx=10, pady=5)
+        
+        for cat_name, items in modulos.items():
+            # Cabeçalho da categoria
+            ctk.CTkLabel(scroll_modulos, text=f"• {cat_name.upper()}", font=ctk.CTkFont(size=12, weight="bold"), text_color="#3498db").pack(anchor="w", padx=10, pady=(10, 5))
+            for f_name in items:
+                var = ctk.StringVar(value=f_name) # Todos ligados por padrão
+                switch = ctk.CTkSwitch(scroll_modulos, text=f_name, variable=var, onvalue=f_name, offvalue="")
+                switch.pack(anchor="w", padx=20, pady=6)
+                self.filtros_vars[f_name] = var
+
+        # Botão Investigar
+        self.search_button = ctk.CTkButton(
+            left_panel, 
+            text="🚀 INICIAR VARREDURA PROFUNDA",
+            font=ctk.CTkFont(size=14, weight="bold"),
+            height=50,
             command=self.start_search
         )
-        self.search_button.grid(row=3, column=0, sticky=tk.W)
+        self.search_button.pack(fill="x", padx=20, pady=20, side="bottom")
+
+        # ----- COLUNA 2: TERMINAL DE LOGS E AÇÕES -----
+        right_panel = ctk.CTkFrame(self.frame_busca, fg_color="transparent")
+        right_panel.grid(row=0, column=1, sticky="nsew")
+        right_panel.grid_columnconfigure(0, weight=1)
+        right_panel.grid_rowconfigure(1, weight=1)
         
-        input_frame.columnconfigure(0, weight=1)
+        # Status topo
+        status_frame = ctk.CTkFrame(right_panel, corner_radius=10, height=65)
+        status_frame.grid(row=0, column=0, sticky="new", pady=(0, 10))
+        status_frame.grid_propagate(False)
+        status_frame.grid_columnconfigure(0, weight=1)
         
-        # Progress Section
-        progress_frame = tk.LabelFrame(
-            main_container,
-            text="📊 Progresso",
-            font=("Segoe UI", 11, "bold"),
-            bg=self.colors['white'],
-            fg=self.colors['text'],
-            padx=15,
-            pady=15
+        self.status_label = ctk.CTkLabel(status_frame, text="💻 TERMINAL - Aguardando instruções...", font=ctk.CTkFont(size=13, weight="bold"))
+        self.status_label.grid(row=0, column=0, sticky="w", padx=15, pady=(5,0))
+        self.progress_bar = ctk.CTkProgressBar(status_frame, height=8)
+        self.progress_bar.set(0)
+        self.progress_bar.grid(row=1, column=0, sticky="ew", padx=15, pady=5)
+
+        # Textbox
+        self.results_text = ctk.CTkTextbox(
+            right_panel, 
+            font=ctk.CTkFont(family="Consolas", size=13),
+            corner_radius=10
         )
-        progress_frame.pack(fill=tk.X, pady=(0, 15))
+        self.results_text.grid(row=1, column=0, sticky="nsew", pady=(0, 10))
+        self.results_text.tag_config('info', foreground="#FFFFFF")
+        self.results_text.tag_config('success', foreground="#2ecc71")
+        self.results_text.tag_config('warning', foreground="#f1c40f")
+        self.results_text.tag_config('error', foreground="#e74c3c")
         
-        # Progress bar
-        self.progress_bar = ttk.Progressbar(
-            progress_frame,
-            mode='determinate',
-            length=400
-        )
-        self.progress_bar.pack(fill=tk.X, pady=(0, 10))
+        # Container Inferior Ações
+        action_frame = ctk.CTkFrame(right_panel, fg_color="transparent")
+        action_frame.grid(row=2, column=0, sticky="ew")
         
-        # Status label
-        self.status_label = tk.Label(
-            progress_frame,
-            text="Aguardando início da busca...",
-            font=("Segoe UI", 10),
-            bg=self.colors['white'],
-            fg=self.colors['text_light'],
-            anchor=tk.W
-        )
-        self.status_label.pack(fill=tk.X)
+        self.open_html_button = ctk.CTkButton(action_frame, text="🌐 Visualizar Dossiê", height=35, state="disabled", fg_color="#0097e6", hover_color="#00a8ff", command=self.open_html_file)
+        self.open_html_button.pack(side="left", padx=(0, 10))
         
-        # Results Section
-        results_frame = tk.LabelFrame(
-            main_container,
-            text="📄 Resultados",
-            font=("Segoe UI", 11, "bold"),
-            bg=self.colors['white'],
-            fg=self.colors['text'],
-            padx=15,
-            pady=15
-        )
-        results_frame.pack(fill=tk.BOTH, expand=True, pady=(0, 15))
+        self.open_folder_button = ctk.CTkButton(action_frame, text="📁 Pasta Raiz", height=35, state="disabled", fg_color="#44bd32", hover_color="#4cd137", command=self.open_results_folder)
+        self.open_folder_button.pack(side="left", padx=(0, 10))
         
-        # Results text area
-        self.results_text = scrolledtext.ScrolledText(
-            results_frame,
-            font=("Consolas", 9),
-            wrap=tk.WORD,
-            height=15
-        )
-        self.results_text.pack(fill=tk.BOTH, expand=True)
+        ctk.CTkButton(action_frame, text="Limpar Tela", width=100, height=35, fg_color="transparent", border_width=1, command=self.clear_results).pack(side="right")
+
+    def _setup_frame_historico(self):
+        self.frame_historico.grid_columnconfigure(0, weight=1)
+        self.frame_historico.grid_rowconfigure(1, weight=1)
         
-        # Configure text tags for colors
-        self.results_text.tag_config('info', foreground=self.colors['text'])
-        self.results_text.tag_config('success', foreground=self.colors['success'], font=("Consolas", 9, "bold"))
-        self.results_text.tag_config('warning', foreground=self.colors['warning'])
-        self.results_text.tag_config('error', foreground=self.colors['error'], font=("Consolas", 9, "bold"))
+        # Cabeçalho do Histórico
+        top_hist = ctk.CTkFrame(self.frame_historico, corner_radius=10)
+        top_hist.grid(row=0, column=0, sticky="ew", pady=(0, 10))
         
-        # Action buttons
-        action_frame = tk.Frame(main_container, bg=self.colors['bg'])
-        action_frame.pack(fill=tk.X)
+        ctk.CTkLabel(top_hist, text="📂 Histórico de Investigação", font=ctk.CTkFont(size=20, weight="bold")).pack(side="left", padx=20, pady=15)
+        ctk.CTkButton(top_hist, text="🔄 Sincronizar", fg_color="transparent", border_width=1, command=self.load_history).pack(side="right", padx=20)
         
-        self.open_folder_button = tk.Button(
-            action_frame,
-            text="📁 Abrir Pasta",
-            font=("Segoe UI", 10),
-            bg=self.colors['success'],
-            fg=self.colors['white'],
-            activebackground=self.colors['primary'],
-            activeforeground=self.colors['white'],
-            cursor="hand2",
-            padx=15,
-            pady=8,
-            command=self.open_results_folder,
-            state=tk.DISABLED
-        )
-        self.open_folder_button.pack(side=tk.LEFT, padx=(0, 10))
-        
-        self.open_html_button = tk.Button(
-            action_frame,
-            text="🌐 Abrir HTML",
-            font=("Segoe UI", 10),
-            bg=self.colors['secondary'],
-            fg=self.colors['white'],
-            activebackground=self.colors['primary'],
-            activeforeground=self.colors['white'],
-            cursor="hand2",
-            padx=15,
-            pady=8,
-            command=self.open_html_file,
-            state=tk.DISABLED
-        )
-        self.open_html_button.pack(side=tk.LEFT, padx=(0, 10))
-        
-        self.clear_button = tk.Button(
-            action_frame,
-            text="🗑️ Limpar",
-            font=("Segoe UI", 10),
-            bg=self.colors['text_light'],
-            fg=self.colors['white'],
-            activebackground=self.colors['primary'],
-            activeforeground=self.colors['white'],
-            cursor="hand2",
-            padx=15,
-            pady=8,
-            command=self.clear_results
-        )
-        self.clear_button.pack(side=tk.LEFT)
-    
+        # Scroll das Cartelas
+        self.scroll_hist = ctk.CTkScrollableFrame(self.frame_historico, corner_radius=10)
+        self.scroll_hist.grid(row=1, column=0, sticky="nsew")
+
+    def load_history(self):
+        for widget in self.scroll_hist.winfo_children():
+            widget.destroy()
+            
+        try:
+            conn = get_db()
+            cursor = conn.execute("SELECT * FROM buscas ORDER BY id DESC")
+            rows = cursor.fetchall()
+            conn.close()
+            
+            if not rows:
+                ctk.CTkLabel(self.scroll_hist, text="Nenhum registro de busca encontrado na base local.", text_color="gray").pack(pady=40)
+                return
+                
+            for row in rows:
+                card = ctk.CTkFrame(self.scroll_hist, corner_radius=10, fg_color="#2f3640" if ctk.get_appearance_mode()=="Dark" else "#f1f2f6")
+                card.pack(fill="x", padx=10, pady=8)
+                
+                info = f"🎯 Alvo: {row['documento']} ({row['tipo_doc']})\n" \
+                       f"📅 Realizado em: {row['data_busca']}\n" \
+                       f"🚨 Capturas: {row['total_resultados']} itens encontrados"
+                
+                ctk.CTkLabel(card, text=info, justify="left", anchor="w", 
+                             font=ctk.CTkFont(size=13)).pack(side="left", padx=20, pady=15)
+                
+                def make_open_html(path):
+                    return lambda: webbrowser.open(f'file://{path}') if os.path.exists(path) else None
+                
+                ctk.CTkButton(card, text="Abrir Dossiê", width=120, height=35, fg_color="#0097e6", hover_color="#00a8ff",
+                              command=make_open_html(row['arquivo_html'])).pack(side="right", padx=20, pady=15)
+                              
+        except Exception as e:
+            ctk.CTkLabel(self.scroll_hist, text=f"Erro de Banco de Dados: {e}", text_color="red").pack()
+
     def validate_document_realtime(self, event=None):
-        """Valida o documento em tempo real"""
         documento = self.doc_entry.get().strip()
-        
         if not documento:
-            self.validation_label.config(
-                text="Digite 11 dígitos (CPF) ou 14 dígitos (CNPJ)",
-                fg=self.colors['text_light']
-            )
+            self.validation_label.configure(text="Digite 11 (CPF) ou 14 dígitos (CNPJ)", text_color="gray")
             return
-        
-        tipo_doc, doc_formatado, doc_numeros = validar_cpf_cnpj(documento)
-        
+            
+        tipo_doc, doc_formatado, _ = validar_cpf_cnpj(documento)
         if tipo_doc:
-            self.validation_label.config(
-                text=f"✅ {tipo_doc} válido: {doc_formatado}",
-                fg=self.colors['success']
-            )
+            self.validation_label.configure(text=f"✅ {tipo_doc} Validado: {doc_formatado}", text_color="#2ecc71")
         else:
-            self.validation_label.config(
-                text="❌ Documento inválido",
-                fg=self.colors['error']
-            )
-    
+            self.validation_label.configure(text="❌ Formato imperfeito. Continue digitando.", text_color="#e74c3c")
+            
     def start_search(self):
-        """Inicia a busca em uma thread separada"""
         if self.searching:
-            messagebox.showwarning("Aviso", "Uma busca já está em andamento!")
             return
-        
+            
         documento = self.doc_entry.get().strip()
-        
-        if not documento:
-            messagebox.showerror("Erro", "Por favor, digite um CPF ou CNPJ!")
-            return
-        
-        tipo_doc, doc_formatado, doc_numeros = validar_cpf_cnpj(documento)
+        tipo_doc, _, _ = validar_cpf_cnpj(documento)
         
         if not tipo_doc:
-            messagebox.showerror("Erro", "Documento inválido! Digite um CPF (11 dígitos) ou CNPJ (14 dígitos).")
+            self.update_progress("❌ O Alvo introduzido é inválido!", 0, 'error')
             return
+            
+        filtros_selecionados = [nome for nome, var in self.filtros_vars.items() if var.get() != ""]
         
-        # Limpar resultados anteriores
+        if not filtros_selecionados:
+            self.update_progress("❌ ATENÇÃO: Habilite um (ou mais) Módulos de Varredura para prosseguir.", 0, 'error')
+            return
+            
         self.clear_results()
-        
-        # Desabilitar botão de busca
-        self.search_button.config(state=tk.DISABLED)
+        self.search_button.configure(state="disabled", text="⏳ VARREDURA EM ANDAMENTO...")
         self.searching = True
         
-        # Iniciar busca em thread separada
-        search_thread = threading.Thread(target=self.perform_search, args=(documento,))
+        search_thread = threading.Thread(target=self.perform_search, args=(documento, filtros_selecionados))
         search_thread.daemon = True
         search_thread.start()
-    
-    def perform_search(self, documento):
-        """Executa a busca de processos"""
+        
+    def perform_search(self, documento, filtros_ativas):
         try:
             resultado = buscar_processos_judiciais(
-                documento,
-                progress_callback=self.update_progress,
-                captcha_callback=self.handle_captcha
+                documento=documento,
+                filtros=filtros_ativas,
+                progress_callback=self.update_progress
             )
             
             if resultado:
                 self.resultado_info = resultado
                 self.root.after(0, self.enable_action_buttons)
-        
+                self.root.after(0, self.load_history)
+                
+                arq_html = resultado['arquivo_html']
+                if os.path.exists(arq_html):
+                    webbrowser.open(f'file://{arq_html}')
+                    
         except Exception as e:
-            self.update_progress(f"❌ Erro: {str(e)}", 0, 'error')
-        
+            self.update_progress(f"❌ Erro Sistemico Fatal: {str(e)}", 0, 'error')
         finally:
             self.searching = False
-            self.root.after(0, lambda: self.search_button.config(state=tk.NORMAL))
-    
+            self.root.after(0, lambda: self.search_button.configure(state="normal", text="🚀 INICIAR VARREDURA PROFUNDA"))
+            
     def update_progress(self, mensagem, porcentagem, tipo='info'):
-        """Atualiza a barra de progresso e o log"""
         def update():
-            # Atualizar barra de progresso
-            self.progress_bar['value'] = porcentagem
+            self.progress_bar.set(porcentagem / 100.0)
+            self.status_label.configure(text=f"💻 TERMINAL - Executando ({porcentagem}%)")
+            self.results_text.insert("end", mensagem + "\n", tipo)
+            self.results_text.see("end")
             
-            # Atualizar status
-            self.status_label.config(text=mensagem)
-            
-            # Adicionar ao log
-            self.results_text.insert(tk.END, mensagem + "\n", tipo)
-            self.results_text.see(tk.END)
-        
+            if porcentagem == 100:
+                self.status_label.configure(text="💻 TERMINAL - Varredura Finalizada e Armazenada!")
         self.root.after(0, update)
-    
-    def handle_captcha(self):
-        """Trata detecção de CAPTCHA"""
-        self.captcha_event.clear()
-        
-        def show_captcha_dialog():
-            messagebox.showwarning(
-                "CAPTCHA Detectado",
-                "🔐 CAPTCHA detectado!\n\n"
-                "Por favor, resolva o CAPTCHA manualmente no navegador.\n"
-                "Clique em OK quando terminar."
-            )
-            self.captcha_event.set()
-        
-        self.root.after(0, show_captcha_dialog)
-        
-        # Aguardar o usuário fechar o diálogo (bloqueia apenas a thread de busca)
-        self.captcha_event.wait()
-    
+
     def enable_action_buttons(self):
-        """Habilita os botões de ação após busca concluída"""
-        self.open_folder_button.config(state=tk.NORMAL)
-        self.open_html_button.config(state=tk.NORMAL)
-    
+        self.open_folder_button.configure(state="normal")
+        self.open_html_button.configure(state="normal")
+
     def open_results_folder(self):
-        """Abre a pasta de resultados"""
         if self.resultado_info and 'pasta_doc' in self.resultado_info:
             pasta = self.resultado_info['pasta_doc']
             if os.path.exists(pasta):
                 os.startfile(pasta)
-            else:
-                messagebox.showerror("Erro", "Pasta não encontrada!")
-    
+
     def open_html_file(self):
-        """Abre o arquivo HTML no navegador"""
         if self.resultado_info and 'arquivo_html' in self.resultado_info:
             arquivo = self.resultado_info['arquivo_html']
             if os.path.exists(arquivo):
                 webbrowser.open(f'file://{arquivo}')
-            else:
-                messagebox.showerror("Erro", "Arquivo HTML não encontrado!")
-    
+
     def clear_results(self):
-        """Limpa os resultados"""
-        self.results_text.delete(1.0, tk.END)
-        self.progress_bar['value'] = 0
-        self.status_label.config(text="Aguardando início da busca...")
-        self.open_folder_button.config(state=tk.DISABLED)
-        self.open_html_button.config(state=tk.DISABLED)
+        self.results_text.delete("0.0", "end")
+        self.progress_bar.set(0)
+        self.status_label.configure(text="💻 TERMINAL - Aguardando instruções...")
+        self.open_folder_button.configure(state="disabled")
+        self.open_html_button.configure(state="disabled")
         self.resultado_info = None
 
-
 def main():
-    """Função principal"""
-    root = tk.Tk()
+    root = ctk.CTk()
     app = ProcessSearcherGUI(root)
     root.mainloop()
-
 
 if __name__ == "__main__":
     main()
